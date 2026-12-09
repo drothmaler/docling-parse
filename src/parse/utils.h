@@ -3,6 +3,7 @@
 #ifndef PDF_UTILS_H
 #define PDF_UTILS_H
 
+#include "utils/accent_compositions.h"
 #include "utils/string.h"
 #include "utils/json.h"
 #include "utils/timer.h"

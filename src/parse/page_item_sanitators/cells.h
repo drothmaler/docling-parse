@@ -133,7 +133,9 @@ namespace pdflib
      * @brief Normalizes extracted text stored in every cell.
      *
      * Moves every zero-width non-joiner glyph onto the glyph beside it (see
-     * attach_zero_width_non_joiners()), applies the substitutions in
+     * attach_zero_width_non_joiners()), composes accents painted as glyphs
+     * of their own with their letter (see attach_spacing_accents()),
+     * applies the substitutions in
      * `text_constants::replacements`, then converts PDF-style names such as
      * `/A_B` and `/A_B_C` into `AB` and `ABC`. Geometry, font metadata,
      * ordering, and active state are unchanged.
@@ -165,6 +167,25 @@ namespace pdflib
      * @param[in,out] cells Character cells in content-stream order.
      */
     static void attach_zero_width_non_joiners(page_item<PAGE_CELLS>& cells);
+
+    /**
+     * @brief Composes accents painted as glyphs of their own with their letter.
+     *
+     * pdfLaTeX with the OT1 encoding has no glyph for `ü`: it paints a
+     * dieresis and kerns back to paint the `u` under it, and over a capital
+     * it raises the accent with `Td`. The font maps the accent to a spacing
+     * character (U+00A8), so the text read `M¨uller`. A cell whose text is
+     * one such accent (see utils::string::combining_accent_of()) and that
+     * lies on the letter painted just after it, or else just before it (the
+     * cedilla under a capital), with a baseline at most 0.35 em away, is
+     * composed with that letter (see utils::string::compose_accent()): the
+     * letter's cell gets `ü`, and the accent's cell is emptied, so that
+     * geometry does not change. An accent that lies on no letter keeps its
+     * spacing form.
+     *
+     * @param[in,out] cells Character cells in content-stream order.
+     */
+    static void attach_spacing_accents(page_item<PAGE_CELLS>& cells);
 
     /**
      * @brief Drops the zero-width non-joiners that separate no letters.
@@ -3747,6 +3768,7 @@ namespace pdflib
       bool do_char_normalization)
   {
     attach_zero_width_non_joiners(cells);
+    attach_spacing_accents(cells);
 
     static const std::regex pattern(R"(^\/([A-Za-z])_([A-Za-z])(_([A-Za-z]))?$)");
     for(auto& cell : cells)
@@ -3853,6 +3875,91 @@ namespace pdflib
           }
         mark.text.clear();
         mark.text_was_normalized = true;
+      }
+  }
+
+  inline void page_item_sanitator<PAGE_CELLS>::attach_spacing_accents(
+      page_item<PAGE_CELLS>& cells)
+  {
+    // the combining mark of a cell whose text is one accent, else 0
+    auto accent_of = [](const std::string& text) -> uint32_t {
+      if(text.empty() or text.size() > 3 or
+         not utf8::is_valid(text.begin(), text.end()))
+        {
+          return 0;
+        }
+      auto itr = text.begin();
+      const uint32_t cp = utf8::next(itr, text.end());
+      return itr == text.end() ? utils::string::combining_accent_of(cp) : 0;
+    };
+    // one letter, with the marks placed on it so far; the spacing modifier
+    // letters, among them the accents, are left to right but take no accent
+    // (music fonts paint note heads and dots with accent glyphs)
+    auto is_letter = [](const std::string& text) {
+      if(text.empty() or not utf8::is_valid(text.begin(), text.end())) { return false; }
+      auto itr = text.begin();
+      const uint32_t first = utf8::next(itr, text.end());
+      if(not utils::string::is_strong_left_to_right_char(first) or
+         (first >= 0x02B0 and first <= 0x02FF))
+        {
+          return false;
+        }
+      while(itr != text.end())
+        {
+          if(not utils::string::is_combining_mark_char(utf8::next(itr, text.end())))
+            {
+              return false;
+            }
+        }
+      return true;
+    };
+    auto is_glyph = [](const page_item<PAGE_CELL>& cell) {
+      return cell.active and not cell.text.empty() and not is_semantic_space(cell);
+    };
+    // TeX raises an accent over a capital by about a quarter em; the next
+    // line is a whole line height away
+    auto on_baseline_of = [](const page_item<PAGE_CELL>& accent,
+                             const page_item<PAGE_CELL>& letter) {
+      const double offset = std::abs(
+        (accent.text_origin_x - letter.text_origin_x) * -letter.writing_axis_y +
+        (accent.text_origin_y - letter.text_origin_y) * letter.writing_axis_x);
+      return offset <= 0.35 * std::max(1.e-6, letter.nominal_text_height);
+    };
+
+    for(std::size_t i = 0; i < cells.size(); ++i)
+      {
+        auto& accent = cells[i];
+        if(not accent.active or not accent.has_text_placement) { continue; }
+        const uint32_t mark = accent_of(accent.text);
+        if(mark == 0) { continue; }
+
+        // the glyphs painted just after and just before it: TeX paints an
+        // accent before its letter, and a cedilla under a capital after it
+        page_item<PAGE_CELL>* after = nullptr;
+        for(std::size_t j = i + 1; j < cells.size(); ++j)
+          {
+            if(is_glyph(cells[j])) { after = &cells[j]; break; }
+          }
+        page_item<PAGE_CELL>* before = nullptr;
+        for(std::size_t j = i; j > 0; --j)
+          {
+            if(is_glyph(cells[j - 1])) { before = &cells[j - 1]; break; }
+          }
+
+        for(auto* letter : {after, before})
+          {
+            if(letter == nullptr or not is_letter(letter->text) or
+               not mark_lies_on(accent, letter) or
+               not on_baseline_of(accent, *letter))
+              {
+                continue;
+              }
+            letter->text = utils::string::compose_accent(letter->text, mark);
+            letter->text_was_normalized = true;
+            accent.text.clear();
+            accent.text_was_normalized = true;
+            break;
+          }
       }
   }
 

@@ -398,6 +398,74 @@ namespace utils
         (ch >= 0xFE20 && ch <= 0xFE2F);    // combining half marks
     }
 
+    // The combining mark of an accent that a font paints as a glyph of its
+    // own and maps to a spacing character (U+00A8 DIAERESIS -> U+0308), as
+    // the OT1 fonts of pdfLaTeX do; 0 for any other character. U+0337, to
+    // which the glyph list maps the stroke of OT1's `Ł` and `ł`, is already
+    // a combining mark and maps to itself.
+    uint32_t combining_accent_of(uint32_t ch)
+    {
+      switch(ch)
+        {
+        case 0x0060: return 0x0300;  // grave
+        case 0x00B4: return 0x0301;  // acute
+        case 0x02C6: return 0x0302;  // circumflex
+        case 0x02DC: return 0x0303;  // tilde
+        case 0x00AF: return 0x0304;  // macron
+        case 0x02D8: return 0x0306;  // breve
+        case 0x02D9: return 0x0307;  // dot above
+        case 0x00A8: return 0x0308;  // dieresis
+        case 0x02DA: return 0x030A;  // ring above
+        case 0x02DD: return 0x030B;  // double acute
+        case 0x02C7: return 0x030C;  // caron
+        case 0x00B8: return 0x0327;  // cedilla
+        case 0x02DB: return 0x0328;  // ogonek
+        case 0x0337: return 0x0337;  // stroke of `Ł` and `ł`
+        default:     return 0;
+        }
+    }
+
+    // `letter` with the combining `mark` placed on it: composed into one
+    // code point where `accent_compositions` has one (`u` and U+0308 give
+    // `ü`), else followed by the mark. A dotless i or j under a mark above
+    // it becomes the letter with its dot: TeX paints `ï` as `ı` with a
+    // dieresis, and `ĵ` as `ȷ` with a circumflex.
+    std::string compose_accent(const std::string& letter, uint32_t mark)
+    {
+      if(letter.empty() || !utf8::is_valid(letter.begin(), letter.end()))
+        {
+          return letter;
+        }
+      std::vector<uint32_t> code_points;
+      utf8::utf8to32(letter.begin(), letter.end(), std::back_inserter(code_points));
+
+      // the letter, or a mark placed on it before that did not compose
+      uint32_t& last = code_points.back();
+      const bool above = (mark >= 0x0300 && mark <= 0x030C);
+      if(above && last == 0x0131) { last = 0x0069; }  // ı -> i
+      if(above && last == 0x0237) { last = 0x006A; }  // ȷ -> j
+
+      const auto key = std::make_pair(last, mark);
+      const auto entry = std::lower_bound(
+        accent_compositions.begin(), accent_compositions.end(), key,
+        [](const accent_composition& lhs, const std::pair<uint32_t, uint32_t>& rhs) {
+          return std::make_pair(lhs.base, lhs.mark) < rhs;
+        });
+      if(entry != accent_compositions.end() &&
+         std::make_pair(entry->base, entry->mark) == key)
+        {
+          last = entry->composed;
+        }
+      else
+        {
+          code_points.push_back(mark);
+        }
+
+      std::string result;
+      utf8::utf32to8(code_points.begin(), code_points.end(), std::back_inserter(result));
+      return result;
+    }
+
     // A letter of a right-to-left script: Arabic, Hebrew, Syriac, Thaana or
     // N'Ko, without the digits, punctuation and combining marks of those
     // blocks (bidi classes R and AL).

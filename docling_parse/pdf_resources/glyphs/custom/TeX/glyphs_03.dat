@@ -47,9 +47,10 @@ Iroman;0406
 # --- TeX glyph names with no assignment in lcdf-typetools texglyphlist.txt ---
 # (texglyphlist marks most of these "XXX"; mappings below are the closest
 # Unicode approximations for text extraction)
-# OT1 slot 040: the crossbar overlaid on l/L to build lslash; zero-width
-# space keeps extracted text clean ("suppress"+"l" -> "l")
-# suppress;200B
+# OT1 slot 040: the stroke overlaid on l/L to build lslash and Lslash, as
+# COMBINING SHORT SOLIDUS OVERLAY; the sanitizer composes it with the letter
+# under it ("suppress"+"l" -> "ł", see attach_spacing_accents())
+suppress;0337
 # vertical extension module of big double arrows (cmex-style fonts)
 arrowvertexdbl;2016
 # MSBM short vertical bar (negation piece)
