@@ -509,6 +509,12 @@ namespace utils
         {
           return (ch >= 0x0041 && ch <= 0x005A) || (ch >= 0x0061 && ch <= 0x007A);
         }
+      // the letters among the Latin-1 signs: ª, µ (to which fonts often
+      // map the Greek mu) and º
+      if(ch == 0x00AA || ch == 0x00B5 || ch == 0x00BA)
+        {
+          return true;
+        }
       if(ch < 0x00C0 ||                    // Latin-1 punctuation and signs
          (ch >= 0x0300 && ch <= 0x036F) || // combining diacritical marks
          is_digit_char(ch) ||
